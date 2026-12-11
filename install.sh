@@ -164,21 +164,24 @@ MENU_OPTS=()
 ALL_IDX=""
 
 show_menu() {
+  local border=""
+  for ((j=0; j<66; j++)); do border+="═"; done
+
   echo ""
-  echo "╔═════════════════════════════════════════╗"
-  echo "║   sift $VERSION — Old Technologies      ║"
-  echo "╠═════════════════════════════════════════╣"
-  echo "║  Detected on this system:               ║"
+  echo "╔${border}╗"
+  printf "║  %-64s║\n" "sift $VERSION — Old Technologies"
+  echo "╠${border}╣"
+  printf "║  %-64s║\n" "Detected on this system:"
   local i=1
   MENU_OPTS=()
   for h in "${DETECTED[@]}"; do
-    echo "║   $i) $(host_label "$h")"
+    printf "║  %-64s║\n" "  $i) $(host_label "$h")"
     MENU_OPTS+=("$h")
     i=$((i+1))
   done
-  echo "║   e) Install ALL detected"
-  echo "║   q) Quit"
-  echo "╚══════════════════════════════════════════╝"
+  printf "║  %-64s║\n" "e) ALL"
+  printf "║  %-64s║\n" "q) QUIT"
+  echo "╚${border}╝"
   echo ""
   read -r -p "Choice: " choice < /dev/tty
   choice="$(echo "$choice" | tr '[:upper:]' '[:lower:]')"
