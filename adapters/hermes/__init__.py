@@ -1,4 +1,4 @@
-"""sift plugin — Cross-tool AI guardrails and work sync via OpenRouter Decisions API.
+"""sift plugin — Cross-tool AI guardrails via OpenRouter Decisions API.
 
 Two hooks, both fail open (return None / original output) on timeout, network error, or HTTP 429
 so the agent loop never stalls:
