@@ -159,15 +159,15 @@ setup_api_key() {
   fi
 }
 
-# ── menu state (global) ─────────────────────────────────────────
-declare -g MENU_OPTS=()
-declare -g ALL_IDX=""
+# ── menu state ───────────────────────────────────────────────────
+MENU_OPTS=()
+ALL_IDX=""
 
 show_menu() {
   echo ""
-  echo "╔════════════════════════════════════════╗"
+  echo "╔═════════════════════════════════════════╗"
   echo "║   sift $VERSION — Old Technologies      ║"
-  echo "╠════════════════════════════════════════╣"
+  echo "╠═════════════════════════════════════════╣"
   echo "║  Detected on this system:               ║"
   local i=1
   MENU_OPTS=()
@@ -176,15 +176,13 @@ show_menu() {
     MENU_OPTS+=("$h")
     i=$((i+1))
   done
-  echo "║   $i) ALL (install all detected)   ← Enter default"
-  ALL_IDX="$i"
-  i=$((i+1))
-  echo "║   $i) Quit (q)"
-  echo "╚════════════════════════════════════════╝"
+  echo "║   e) Install ALL detected   ← Enter default"
+  echo "║   q) Quit"
+  echo "╚══════════════════════════════════════════╝"
   echo ""
-  read -r -p "Choice [Enter=ALL, q=Quit]: " choice < /dev/tty
+  read -r -p "Choice [number / e = ALL / q = Quit]: " choice < /dev/tty
   choice="$(echo "$choice" | tr '[:upper:]' '[:lower:]')"
-  choice="${choice:-$ALL_IDX}"
+  choice="${choice:-e}"
   MENU_CHOICE="$choice"
 }
 
@@ -197,8 +195,8 @@ run_choice() {
     exit 0
   fi
 
-  # ALL
-  if [[ "$choice" == "$ALL_IDX" ]] || [[ "$choice" == "all" ]] || [[ "$choice" == "a" ]]; then
+  # ALL (Enter or e)
+  if [[ "$choice" == "e" ]] || [[ "$choice" == "all" ]]; then
     for h in "${DETECTED[@]}"; do
       case "$h" in
         hermes) install_hermes ;;
