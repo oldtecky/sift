@@ -176,11 +176,11 @@ show_menu() {
     MENU_OPTS+=("$h")
     i=$((i+1))
   done
-  echo "║   e) Install ALL detected   ← Enter default"
+  echo "║   e) Install ALL detected"
   echo "║   q) Quit"
   echo "╚══════════════════════════════════════════╝"
   echo ""
-  read -r -p "Choice [number / e = ALL / q = Quit]: " choice < /dev/tty
+  read -r -p "Choice: " choice < /dev/tty
   choice="$(echo "$choice" | tr '[:upper:]' '[:lower:]')"
   choice="${choice:-e}"
   MENU_CHOICE="$choice"
