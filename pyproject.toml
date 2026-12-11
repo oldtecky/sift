@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sift-guard"
+version = "0.0.1"
+description = "Cross-tool AI guardrails via OpenRouter Decisions API (pre_tool_call + transform_tool_result)"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [{ name = "Old Technologies" }]
+license = { text = "MIT" }
+dependencies = ["httpx>=0.27,<0.29"]
+
+[project.scripts]
+sift = "sift_cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sift_core*", "adapters*"]

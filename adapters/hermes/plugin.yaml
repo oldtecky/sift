@@ -1,0 +1,12 @@
+name: sift
+version: "0.0.1"
+description: "Cross-tool AI guardrails via OpenRouter Decisions API: pre_tool_call risk/prompt-injection screening and transform_tool_result web/search injection filtering."
+author: "Old Technologies"
+requires_hermes: ">=0.23.6"
+requires_env:
+  - OPENROUTER_API_KEY
+python_dependencies:
+  - "httpx>=0.27,<0.29"
+provides_hooks:
+  - pre_tool_call
+  - transform_tool_result
