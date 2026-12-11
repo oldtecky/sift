@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # sift installer — one-command cross-host setup for Old Technologies
-# curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/main/install.sh | bash
+# curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/master/install.sh | bash
 set -uo pipefail
 
-REPO_RAW="https://raw.githubusercontent.com/oldtechnologies/sift/main"
+REPO_RAW="https://raw.githubusercontent.com/oldtechnologies/sift/master"
 INSTALL_DIR="$HOME/.sift"
 LOG="$INSTALL_DIR/install.log"
 VERSION="0.0.1"
@@ -137,13 +137,18 @@ install_claude() {
 # ── API key ─────────────────────────────────────────────────────
 setup_api_key() {
   echo ""
-  echo "=== sift needs OPENROUTER_API_KEY ==="
-  echo "Get one at https://openrouter.ai/keys"
+  echo "=========================================="
+  echo "  sift needs OPENROUTER_API_KEY"
+  echo "=========================================="
+  echo "Get one free at: https://openrouter.ai/keys"
+  echo ""
+
   if [[ -n "${OPENROUTER_API_KEY:-}" ]]; then
-    log "OPENROUTER_API_KEY already set in environment."
+    log "OPENROUTER_API_KEY already set in environment — skipping."
     return 0
   fi
-  read -r -p "Paste your OpenRouter API key (or press Enter to skip): " key
+
+  read -r -p "Paste your OpenRouter API key (or press Enter to skip): " key < /dev/tty
   if [[ -n "$key" ]]; then
     echo "export OPENROUTER_API_KEY='$key'" >> "$HOME/.bashrc"
     echo "export OPENROUTER_API_KEY='$key'" >> "$HOME/.zshrc" 2>/dev/null || true
@@ -154,32 +159,46 @@ setup_api_key() {
   fi
 }
 
-# ── menu ────────────────────────────────────────────────────────
+# ── menu state (global) ─────────────────────────────────────────
+declare -g MENU_OPTS=()
+declare -g ALL_IDX=""
+
 show_menu() {
   echo ""
-  echo "sift $VERSION — Old Technologies"
-  echo "Detected on this system:"
+  echo "╔════════════════════════════════════════╗"
+  echo "║   sift $VERSION — Old Technologies      ║"
+  echo "╠════════════════════════════════════════╣"
+  echo "║  Detected on this system:               ║"
   local i=1
-  declare -g MENU_OPTS=()
-  declare -g MENU_ALL_IDX=""
+  MENU_OPTS=()
   for h in "${DETECTED[@]}"; do
-    echo "  $i) $(host_label "$h")"
+    echo "║   $i) $(host_label "$h")"
     MENU_OPTS+=("$h")
     i=$((i+1))
   done
-  echo "  $i) ALL (install all detected)"
-  MENU_ALL_IDX="$i"
+  echo "║   $i) ALL (install all detected)   ← Enter default"
+  ALL_IDX="$i"
   i=$((i+1))
-  echo "  $i) Quit"
+  echo "║   $i) Quit (q)"
+  echo "╚════════════════════════════════════════╝"
   echo ""
-  read -r -p "Choice [1-$i, default ALL]: " choice
-  choice="${choice:-$MENU_ALL_IDX}"
+  read -r -p "Choice [Enter=ALL, q=Quit]: " choice < /dev/tty
+  choice="$(echo "$choice" | tr '[:upper:]' '[:lower:]')"
+  choice="${choice:-$ALL_IDX}"
   MENU_CHOICE="$choice"
 }
 
 run_choice() {
   local choice="$MENU_CHOICE"
-  if [[ "$choice" == "$MENU_ALL_IDX" ]] || [[ "$choice" == "ALL" ]] || [[ "$choice" == "all" ]]; then
+
+  # Quit
+  if [[ "$choice" == "q" ]]; then
+    log "aborted."
+    exit 0
+  fi
+
+  # ALL
+  if [[ "$choice" == "$ALL_IDX" ]] || [[ "$choice" == "all" ]] || [[ "$choice" == "a" ]]; then
     for h in "${DETECTED[@]}"; do
       case "$h" in
         hermes) install_hermes ;;
@@ -191,9 +210,11 @@ run_choice() {
     done
     return
   fi
+
+  # Individual selections (comma-separated allowed)
   IFS=',' read -ra parts <<< "$choice"
   for p in "${parts[@]}"; do
-    p="${p// /}"
+    p="$(echo "$p" | tr -d '[:space:]')"
     if [[ -z "$p" ]]; then continue; fi
     if [[ "$p" =~ ^[0-9]+$ ]]; then
       local idx=$((p-1))
@@ -217,10 +238,15 @@ run_choice() {
 
 show_summary() {
   echo ""
-  echo "=== sift $VERSION install complete ==="
+  echo "=========================================="
+  echo "  sift $VERSION install complete"
+  echo "=========================================="
   echo "Core:   $INSTALL_DIR/sift_core.py"
   echo "Adapters: $INSTALL_DIR/adapters/"
-  log "Re-run to update: curl -fsSL $REPO_RAW/install.sh | bash"
+  echo ""
+  echo "Re-run to update:"
+  echo "  curl -fsSL $REPO_RAW/install.sh | bash"
+  echo ""
 }
 
 main() {
