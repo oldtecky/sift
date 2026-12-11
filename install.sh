@@ -75,7 +75,7 @@ detect_hosts() {
 host_label() {
   case "$1" in
     hermes)   echo "Hermes Agent" ;;
-    vscode)   echo "VSCode / Antigravity / Cursor (extension adapter)" ;;
+    vscode)   echo "VSCode / VSCode Forks (Antigravity, Cursor, etc.)" ;;
     openclaw) echo "OpenClaw" ;;
     codex)    echo "Codex CLI" ;;
     claude)   echo "Claude Code" ;;
