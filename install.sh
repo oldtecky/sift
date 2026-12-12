@@ -8,8 +8,8 @@ INSTALL_DIR="$HOME/.sift"
 LOG="$INSTALL_DIR/install.log"
 VERSION="${SIFT_VERSION:-0.0.1}"
 
-# Resolve directory where this script lives (for local file copies)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve directory where this script lives (fallback to $0 when piped via curl | bash)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # Runtime flags
 NON_INTERACTIVE=0
