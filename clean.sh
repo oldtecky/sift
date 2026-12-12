@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sift clean — remove sift installation artifacts everywhere
-# curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/master/clean.sh | bash
+# curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/clean.sh | bash
 set -uo pipefail
 
 VERSION="${SIFT_VERSION:-0.0.1}"
@@ -20,7 +20,7 @@ echo "=========================================="
 
 # ── remove Antigravity IDE sift extension ─────────────────────────
 
-antigravity_ext_dir="$HOME/.antigravity-ide/extensions/oldtechnologies.sift-${VERSION}-universal"
+antigravity_ext_dir="$HOME/.antigravity-ide/extensions/oldtecky.sift-${VERSION}-universal"
 if [[ -d "$antigravity_ext_dir" ]]; then
   rm -rf "$antigravity_ext_dir"
   log "removed $antigravity_ext_dir"
@@ -85,5 +85,5 @@ echo ""
 echo "All sift artifacts have been removed."
 echo ""
 echo "To re-install:"
-echo "  curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/master/install.sh | bash"
+echo "  curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | bash"
 echo ""

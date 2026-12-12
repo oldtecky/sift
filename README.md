@@ -31,7 +31,7 @@ Detects installed hosts on your system and installs sift adapters for each one. 
 ## Uninstall / Clean
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/master/clean.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/clean.sh | bash
 ```
 
 Or run locally: `./clean.sh`

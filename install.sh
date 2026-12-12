@@ -262,13 +262,12 @@ install_hermes() {
     if timeout 10 hermes plugins enable sift; then
       progress_done "sift plugin enabled in Hermes"
     else
-      err "hermes plugins enable sift failed — check $LOG"
-      err "Try manually: hermes plugins enable sift"
-      return 1
+      warn "hermes plugins enable sift failed — check $LOG"
+      warn "Plugin files are installed but not enabled — run: hermes plugins enable sift"
     fi
   else
     warn "hermes command not found — plugin files copied to $target but not enabled"
-    err "Run manually after install: hermes plugins enable sift"
+    warn "Run manually after install: hermes plugins enable sift"
   fi
 
   log "Hermes plugin installed at $target"
@@ -306,7 +305,7 @@ Cross-tool AI guardrails for Hermes Agent, OpenClaw, Codex, Claude Code, and VSC
 Sift is installed automatically by the sift installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | bash
 ```
 
 ## Usage
@@ -325,8 +324,8 @@ READMEEOF
   "displayName": "Sift",
   "description": "Cross-tool AI guardrails for Hermes Agent, OpenClaw, Codex, Claude Code, and VSCode forks.",
   "version": "$VERSION",
-  "publisher": "oldtechnologies",
-  "repository": "https://github.com/oldtechnologies/sift",
+  "publisher": "oldtecky",
+  "repository": "https://github.com/oldtecky/sift",
   "engines": {
     "vscode": "^1.80.0"
   },
@@ -382,7 +381,7 @@ PKGEOF
 
     # VS Code forks expect directory naming: publisher.name-version-targetPlatform
     # and registration in extensions.json with UUIDs
-    local ext_dir_name="oldtechnologies.sift-0.0.1-universal"
+    local ext_dir_name="oldtecky.sift-${VERSION}-universal"
     local ext_install_dir="$antigravity_ext_dir/$ext_dir_name"
     rm -rf "$ext_install_dir"
     mkdir -p "$ext_install_dir"
@@ -412,8 +411,8 @@ path = '$ext_json'
 with open(path) as f:
     data = json.load(f)
 new_entry = {
-    'identifier': {'id': 'oldtechnologies.sift', 'uuid': '$ext_uuid'},
-    'version': '0.0.1',
+    'identifier': {'id': 'oldtecky.sift', 'uuid': '$ext_uuid'},
+    'version': '$VERSION',
     'location': {
         '\$mid': 1,
         'path': '$ext_install_dir',
@@ -426,7 +425,7 @@ new_entry = {
         'source': 'gallery',
         'id': '$ext_uuid',
         'publisherId': '$publisher_uuid',
-        'publisherDisplayName': 'oldtechnologies',
+        'publisherDisplayName': 'oldtecky',
         'targetPlatform': 'universal',
         'updated': False,
         'private': False,
@@ -451,7 +450,7 @@ with open(path, 'w') as f:
     fi
   else
     warn "Antigravity IDE not found at ~/.antigravity-ide — .vsix saved at $target/sift.vsix"
-    log "Install manually: extract sift.vsix into ~/.antigravity-ide/extensions/sift.sift-0.0.1/"
+    log "Install manually: extract sift.vsix into ~/.antigravity-ide/extensions/oldtecky.sift-${VERSION}-universal/"
     return 0  # no Antigravity IDE — not a failure, .vsix is available
   fi
 
@@ -533,7 +532,7 @@ print_logo() {
   echo '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠻⣿⣿⡿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀'
   echo '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠙⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀'
   echo ''
-  echo "SIFT 0.0.1"
+  echo "SIFT $VERSION"
   echo ''
 }
 
