@@ -13,9 +13,9 @@ curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | b
 What this does:
 
 1. Detects which AI hosts are installed on your system (Hermes, VSCode forks, OpenClaw, Codex CLI, Claude Code)
-2. Installs sift adapters for each detected host
+2. Installs `sift_core.py` to `~/.sift/sift_core.py` and adapters for each detected host
 3. Enables the Hermes plugin if Hermes is present
-4. Builds and installs the VSCode extension (.vsix) into Antigravity IDE / VSCode / Cursor
+4. Builds and installs the VSCode extension (`.vsix`) into Antigravity IDE / VSCode / Cursor
 
 ---
 
@@ -28,30 +28,39 @@ Each host gets:
 | Host | Install Target | Auto-Detected | Hooks Provided |
 |------|---------------|---------------|----------------|
 | Hermes Agent | `~/.hermes/plugins/sift/` | ✅ Yes | `pre_tool_call`, `transform_tool_result` |
-| VSCode / Antigravity / Cursor | VSCode extensions dir | ✅ Yes | Extension presence (`sift.helloWorld` command) |
+| VSCode / Antigravity / Cursor | `~/.sift/adapters/vscode/` + IDE extensions dir | ✅ Yes | Extension presence (`sift.helloWorld` command) |
 | OpenClaw | `~/.sift/adapters/openclaw/` | ✅ Yes (if `openclaw` in PATH) | `on_tool_start`, `on_tool_result` |
 | Codex CLI | `~/.sift/adapters/codex/` | ✅ Yes (if `codex` in PATH) | `before_tool_call`, `after_tool_call` |
 | Claude Code | `~/.sift/adapters/claude-code/` | ✅ Yes (if `claude` or `claude-code` in PATH) | `pre_tool_use`, `post_tool_use` |
 
 ---
 
-## Environment Variables
+## CLI Commands
 
-| Variable | Purpose | Example |
-|----------|---------|---------|
-| `SIFT_SKIP_HOSTS` | Comma-separated hosts to skip (even if detected) | `SIFT_SKIP_HOSTS="openclaw,codex"` |
-| `SIFT_INCLUDE_HOSTS` | Retained for backwards compatibility (all hosts auto-detected) | N/A |
-| `SIFT_VERSION` | Version tag used by `clean.sh` for extension directory naming | `SIFT_VERSION="0.0.1"` |
+### `sift` CLI (Python package)
 
-### Skip Hosts Example
+Install locally with `uv pip install -e .` (or `pip install -e .`), then run:
 
-Skip OpenClaw and Codex even if they're detected:
+| Command | Description |
+|---------|-------------|
+| `sift version` | Print the installed sift version |
+| `sift status [--json]` | Show detected hosts and installed adapters |
+| `sift doctor [--json]` | Verify Python, download tools, `unzip`, and optional `httpx` |
+| `sift check <tool> [args...] [--json]` | Evaluate a tool call locally using `sift_core` fail-open heuristics |
 
-```bash
-SIFT_SKIP_HOSTS="openclaw,codex" ./install.sh
-```
+### `install.sh` Options & Environment Variables
 
-Or via `curl | bash`:
+| Flag | Env Variable | Purpose | Example |
+|------|-------------|---------|---------|
+| `--skip <hosts>` | `SIFT_SKIP_HOSTS` | Comma-separated hosts to skip | `./install.sh --skip openclaw,codex` |
+| `--only <hosts>` | `SIFT_ONLY_HOSTS` | Install only the listed hosts | `./install.sh --only hermes` |
+| `-y, --yes` | — | Non-interactive mode (installs all detected) | `./install.sh --yes` |
+| `—` | `SIFT_INCLUDE_HOSTS` | Force-include hosts even if not in PATH | `SIFT_INCLUDE_HOSTS="codex" ./install.sh` |
+| `—` | `SIFT_VERSION` | Version tag for extension naming | `SIFT_VERSION="0.0.1" ./clean.sh` |
+| `-v, --version` | — | Print installer version and exit | `./install.sh --version` |
+| `-h, --help` | — | Print installer help and exit | `./install.sh --help` |
+
+Via `curl | bash`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | bash -s -- --skip openclaw,codex
@@ -71,9 +80,9 @@ Or run locally: `./clean.sh`
 
 What `clean.sh` removes:
 
-- `~/.sift/` — all adapter files and install log
+- `~/.sift/` — all adapter files, `sift_core.py`, and install log
 - `~/.hermes/plugins/sift/` — Hermes plugin
-- `~/.antigravity-ide/extensions/oldtecky.sift-<VERSION>-universal/` — VSCode extension
+- `~/.antigravity-ide/extensions/oldtecky.sift-<VERSION>-universal/` and its `extensions.json` registration
 - `OPENROUTER_API_KEY` lines from `~/.bashrc` and `~/.zshrc` (with `.bak` backup)
 - Disables the sift plugin in Hermes (if enabled)
 
@@ -83,29 +92,35 @@ What `clean.sh` removes:
 
 ```
 sift/
-├── install.sh           # One-command cross-host installer
-├── clean.sh             # Complete uninstall script
-├── sift_core.py         # Shared core utilities (safe-terminal detection, cache)
-├── README.md            # This file
+├── install.sh                 # One-command cross-host installer
+├── clean.sh                   # Complete uninstall script
+├── pyproject.toml             # Package metadata & sift CLI entrypoint
+├── sift_core.py               # Shared core utilities (safe-terminal, bounded TTL cache, protocol)
+├── sift_cli.py                # CLI entrypoint (status, doctor, check, version)
+├── README.md                  # This file
 ├── adapters/
-│   ├── hermes/          # Hermes Agent plugin
-│   │   ├── __init__.py  # Plugin entry point (pre_tool_call, transform_tool_result)
-│   │   └── plugin.yaml  # Hermes plugin manifest
-│   ├── vscode/          # VSCode / Antigravity / Cursor extension
-│   │   ├── extension.js # Extension main entry (activates on startup)
-│   │   ├── extension.ts # TypeScript source (if compiled)
-│   │   ├── LICENSE      # MIT License
-│   │   └── package.json # VSCode extension manifest
-│   ├── openclaw/        # OpenClaw adapter
-│   │   └── adapter.py   # Pass-through hooks (on_tool_start, on_tool_result)
-│   ├── codex/           # Codex CLI adapter
-│   │   └── adapter.py   # Pass-through hooks (before_tool_call, after_tool_call)
-│   └── claude-code/     # Claude Code adapter
-│       └── adapter.py   # Pass-through hooks (pre_tool_use, post_tool_use)
+│   ├── hermes/                # Hermes Agent plugin
+│   │   ├── __init__.py        # Plugin entry point (pre_tool_call, transform_tool_result)
+│   │   └── plugin.yaml        # Hermes plugin manifest
+│   ├── vscode/                # VSCode / Antigravity / Cursor extension
+│   │   ├── extension.js       # Extension main entry (activates on startup)
+│   │   ├── extension.ts       # TypeScript reference source
+│   │   └── LICENSE            # MIT License
+│   ├── openclaw/              # OpenClaw adapter
+│   │   └── adapter.py         # Pass-through hooks (on_tool_start, on_tool_result)
+│   ├── codex/                 # Codex CLI adapter
+│   │   └── adapter.py         # Pass-through hooks (before_tool_call, after_tool_call)
+│   └── claude-code/           # Claude Code adapter
+│       └── adapter.py         # Pass-through hooks (pre_tool_use, post_tool_use)
 └── tests/
-    ├── test_sift_core.py        # Unit tests (20 tests)
-    └── test_install_sandbox.py  # Sandbox install tests (11 tests)
+    ├── __init__.py
+    ├── test_sift_core.py      # Core unit tests
+    ├── test_sift_cli.py       # CLI unit tests
+    ├── test_adapters.py       # Adapter hook unit tests
+    └── test_install_sandbox.py # Sandbox install & clean integration tests
 ```
+
+> Note: `adapters/vscode/package.json` and `sift.vsix` are generated dynamically inside `~/.sift/adapters/vscode/` during `install.sh`.
 
 ---
 
@@ -113,11 +128,11 @@ sift/
 
 | Principle | How It's Applied |
 |-----------|-----------------|
-| **Fail-open** | Adapters return `None`/`null` by default, allowing all tool calls. If sift_core is unavailable, everything still works. |
-| **No external API calls** | No network requests are made by adapters. No API keys required. |
+| **Fail-open** | Adapters return `None`/unchanged results by default. If `sift_core` or `httpx` is unavailable, everything still works. |
+| **No external API calls** | No network requests are made by adapters or `sift_core`. No API keys required. |
 | **No configuration required** | Works out of the box — detect, install, done. |
 | **Non-fatal VSCode extension** | If `npm`, `vsce`, or `unzip` is missing, the rest of the install continues and reports the failure. |
-| **Clean uninstall** | `clean.sh` removes every artifact — no leftovers. |
+| **Clean uninstall** | `clean.sh` removes every artifact and registration — no leftovers. |
 
 ---
 
@@ -133,24 +148,15 @@ Registers two hooks:
 ### VSCode Extension
 
 - Activates on `onStartupFinished`
-- Registers `sift.helloWorld` command that shows "Sift extension is active"
+- Registers `sift.helloWorld` command that shows "SIFT extension is active"
 - Logs `[sift] activated` to the console
 - Pass-through — does not modify editor behavior
 
-### OpenClaw Adapter
+### OpenClaw / Codex CLI / Claude Code Adapters
 
-- `on_tool_start(tool_name, args)` — returns `None` to allow all tool calls
-- `on_tool_result(tool_name, result)` — returns `result` unchanged
-
-### Codex CLI Adapter
-
-- `before_tool_call(tool_name, args)` — returns `None` to allow all calls
-- `after_tool_call(tool_name, result)` — returns `result` unchanged
-
-### Claude Code Adapter
-
-- `pre_tool_use(tool_name, args)` — returns `None` to allow all calls
-- `post_tool_use(tool_name, result)` — returns `result` unchanged
+- OpenClaw: `on_tool_start(tool_name, args)` / `on_tool_result(tool_name, result)`
+- Codex CLI: `before_tool_call(tool_name, args)` / `after_tool_call(tool_name, result)`
+- Claude Code: `pre_tool_use(tool_name, args)` / `post_tool_use(tool_name, result)`
 
 ---
 
@@ -197,7 +203,7 @@ Or install manually from VSIX:
 
 ```bash
 # In Antigravity IDE: Extensions panel → ... → Install from VSIX...
-# Select: /Users/mac/.sift/adapters/vscode/sift.vsix
+# Select: ~/.sift/adapters/vscode/sift.vsix
 ```
 
 ### "python3 not found"
@@ -209,42 +215,30 @@ Sift requires Python 3. Install it:
 
 ### "httpx install failed"
 
-httpx is optional. Sift fails open without it. Install manually:
+`httpx` is optional. Sift fails open without it. Install manually:
 
 ```bash
 pip3 install httpx
-```
-
-### Skip hosts you don't need
-
-```bash
-SIFT_SKIP_HOSTS="openclaw,codex,claude" ./install.sh
 ```
 
 ---
 
 ## Development
 
-### Run Unit Tests
+### Run All Tests (Unit + Sandbox)
 
 ```bash
-python3 test_sift_core.py
-```
-
-### Run Sandbox Tests
-
-```bash
-python3 test_install_sandbox.py
+uv run python -m unittest discover -s tests -v
 ```
 
 ### Add a New Host Adapter
 
 1. Create `adapters/<host>/adapter.py` with pass-through functions
 2. Add detection logic in `detect_hosts()` in `install.sh`
-3. Add an `install_<host>()` function in `install.sh`
+3. Add an `install_<host>()` function in `install.sh` (using `install_python_adapter`)
 4. Add a case in `host_label()` and `host_key_for_label()`
 5. Add a `run_choice()` case for the installation menu
-6. Add tests in `test_install_sandbox.py`
+6. Add tests in `tests/test_adapters.py` and `tests/test_install_sandbox.py`
 7. Update this README
 
 ---
@@ -255,4 +249,4 @@ MIT License
 
 Copyright (c) Old Technologies
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software.
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the standard MIT License terms.

@@ -3,10 +3,25 @@
 
 import * as vscode from "vscode";
 
+/** Command identifier registered by the sift extension. */
+const HELLO_COMMAND_ID = "sift.helloWorld";
+
+/**
+ * Activate the sift VSCode extension.
+ *
+ * @param context - Extension lifecycle context provided by the host IDE.
+ */
 export function activate(context: vscode.ExtensionContext): void {
-  // Register as a tool-invocation interceptor if the host exposes one.
-  // For VSCode Copilot / Chat participants, hook into tool execution here.
   console.log("[sift] activated");
+
+  const disposable = vscode.commands.registerCommand(HELLO_COMMAND_ID, () => {
+    vscode.window.showInformationMessage("SIFT extension is active");
+  });
+
+  context.subscriptions.push(disposable);
 }
 
+/**
+ * Deactivate the sift VSCode extension.
+ */
 export function deactivate(): void {}

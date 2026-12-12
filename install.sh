@@ -3,13 +3,17 @@
 # curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | bash
 set -uo pipefail
 
-REPO_RAW="https://raw.githubusercontent.com/oldtecky/sift/master"
+REPO_RAW="${REPO_RAW:-https://raw.githubusercontent.com/oldtecky/sift/master}"
 INSTALL_DIR="$HOME/.sift"
 LOG="$INSTALL_DIR/install.log"
-VERSION="0.0.1"
+VERSION="${SIFT_VERSION:-0.0.1}"
 
 # Resolve directory where this script lives (for local file copies)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Runtime flags
+NON_INTERACTIVE=0
+SIFT_ONLY_HOSTS="${SIFT_ONLY_HOSTS:-}"
 
 # ── helpers ───────────────────────────────────────────────────────
 
@@ -28,26 +32,141 @@ log()   { echo "[sift] $*"; }
 err()   { echo "[sift] ERROR: $*" >&2; }
 warn()  { echo "[sift] WARNING: $*" >&2; }
 
-# ── skip-hosts parsing ────────────────────────────────────────────
+# Portable timeout wrapper (uses timeout or gtimeout when available; runs directly otherwise)
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if have_cmd timeout; then
+    timeout "$secs" "$@"
+  elif have_cmd gtimeout; then
+    gtimeout "$secs" "$@"
+  else
+    "$@"
+  fi
+}
 
-# Comma-separated list of host keys to exclude from detection.
-# Example: SIFT_SKIP_HOSTS="openclaw,codex" ./install.sh
-SIFT_SKIP_HOSTS="${SIFT_SKIP_HOSTS:-}"
-if [[ -n "$SIFT_SKIP_HOSTS" ]]; then
-  IFS=',' read -ra SKIP_ARRAY <<< "$SIFT_SKIP_HOSTS"
-else
-  SKIP_ARRAY=()
-fi
+print_usage() {
+  cat <<EOF
+sift installer v$VERSION
 
-is_skipped() {
-  local host="$1"
-  [[ ${#SKIP_ARRAY[@]:-0} -eq 0 ]] && return 1
-  for s in "${SKIP_ARRAY[@]}"; do
-    if [[ "$s" == "$host" ]]; then
+Usage:
+  ./install.sh [options]
+
+Options:
+  --skip <hosts>       Comma-separated hosts to skip (e.g. openclaw,codex)
+  --only <hosts>       Comma-separated hosts to install exclusively
+  -y, --yes            Non-interactive mode (auto-select ALL detected hosts)
+  -v, --version        Print version and exit
+  -h, --help           Show this help message and exit
+
+Environment Variables:
+  SIFT_SKIP_HOSTS      Comma-separated hosts to skip
+  SIFT_INCLUDE_HOSTS   Comma-separated hosts to force-include
+  SIFT_ONLY_HOSTS      Comma-separated hosts to install exclusively
+  SIFT_VERSION         Version tag (default: $VERSION)
+EOF
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --skip)
+        if [[ $# -lt 2 ]]; then
+          err "--skip requires a comma-separated host list"
+          exit 1
+        fi
+        SIFT_SKIP_HOSTS="$2"
+        shift 2
+        ;;
+      --skip=*)
+        SIFT_SKIP_HOSTS="${1#*=}"
+        shift
+        ;;
+      --only)
+        if [[ $# -lt 2 ]]; then
+          err "--only requires a comma-separated host list"
+          exit 1
+        fi
+        SIFT_ONLY_HOSTS="$2"
+        shift 2
+        ;;
+      --only=*)
+        SIFT_ONLY_HOSTS="${1#*=}"
+        shift
+        ;;
+      -y|--yes|--non-interactive)
+        NON_INTERACTIVE=1
+        shift
+        ;;
+      -v|--version)
+        echo "sift $VERSION"
+        exit 0
+        ;;
+      -h|--help)
+        print_usage
+        exit 0
+        ;;
+      *)
+        err "Unknown option: $1"
+        print_usage >&2
+        exit 1
+        ;;
+    esac
+  done
+}
+
+# ── host list parsing ─────────────────────────────────────────────
+
+init_host_filters() {
+  SIFT_SKIP_HOSTS="${SIFT_SKIP_HOSTS:-}"
+  if [[ -n "$SIFT_SKIP_HOSTS" ]]; then
+    IFS=',' read -ra SKIP_ARRAY <<< "$SIFT_SKIP_HOSTS"
+  else
+    SKIP_ARRAY=()
+  fi
+
+  SIFT_INCLUDE_HOSTS="${SIFT_INCLUDE_HOSTS:-}"
+  if [[ -n "$SIFT_INCLUDE_HOSTS" ]]; then
+    IFS=',' read -ra INCLUDE_ARRAY <<< "$SIFT_INCLUDE_HOSTS"
+  else
+    INCLUDE_ARRAY=()
+  fi
+
+  if [[ -n "$SIFT_ONLY_HOSTS" ]]; then
+    IFS=',' read -ra ONLY_ARRAY <<< "$SIFT_ONLY_HOSTS"
+  else
+    ONLY_ARRAY=()
+  fi
+}
+
+array_contains() {
+  local needle="$1"
+  shift
+  local item
+  for item in "$@"; do
+    if [[ "$item" == "$needle" ]]; then
       return 0
     fi
   done
   return 1
+}
+
+is_skipped() {
+  local host="$1"
+  [[ ${#SKIP_ARRAY[@]:-0} -eq 0 ]] && return 1
+  array_contains "$host" "${SKIP_ARRAY[@]}"
+}
+
+is_included() {
+  local host="$1"
+  [[ ${#INCLUDE_ARRAY[@]:-0} -eq 0 ]] && return 1
+  array_contains "$host" "${INCLUDE_ARRAY[@]}"
+}
+
+is_only_allowed() {
+  local host="$1"
+  [[ ${#ONLY_ARRAY[@]:-0} -eq 0 ]] && return 0
+  array_contains "$host" "${ONLY_ARRAY[@]}"
 }
 
 # Section heading — clear visual separation between install steps
@@ -90,7 +209,7 @@ ensure_python_deps() {
   # Try installing httpx (multiple methods, never block)
   if have_cmd pip3; then
     progress_start "installing httpx via pip3"
-    if timeout 15 pip3 install --quiet --user httpx 2>>"$LOG" || timeout 15 pip3 install --quiet --break-system-packages httpx 2>>"$LOG"; then
+    if run_with_timeout 15 pip3 install --quiet --user httpx 2>>"$LOG" || run_with_timeout 15 pip3 install --quiet --break-system-packages httpx 2>>"$LOG"; then
       progress_done "httpx installed"
     else
       progress_fail "pip3 install httpx — see $LOG"
@@ -112,8 +231,7 @@ ensure_tools() {
     missing=1
   fi
   if ! have_cmd unzip; then
-    err "unzip not found — required for VSCode extension installation"
-    missing=1
+    warn "unzip not found — VSCode extension extraction will be skipped if selected"
   fi
   if ! have_cmd python3; then
     err "python3 not found — required for sift_core"
@@ -155,52 +273,32 @@ provide_file() {
 
 DETECTED=()
 
-# Comma-separated list of additional hosts to include (opt-in).
-# Example: SIFT_INCLUDE_HOSTS="openclaw,codex" ./install.sh
-SIFT_INCLUDE_HOSTS="${SIFT_INCLUDE_HOSTS:-}"
-if [[ -n "$SIFT_INCLUDE_HOSTS" ]]; then
-  IFS=',' read -ra INCLUDE_ARRAY <<< "$SIFT_INCLUDE_HOSTS"
-else
-  INCLUDE_ARRAY=()
-fi
-
-is_included() {
-  local host="$1"
-  [[ ${#INCLUDE_ARRAY[@]:-0} -eq 0 ]] && return 1
-  for s in "${INCLUDE_ARRAY[@]}"; do
-    if [[ "$s" == "$host" ]]; then
-      return 0
-    fi
-  done
-  return 1
-}
-
 detect_hosts() {
   DETECTED=()
 
-  # Hermes: command in PATH OR config file exists (auto-detected)
-  if have_cmd hermes || [[ -f "$HOME/.hermes/config.yaml" ]]; then
-    if ! is_skipped "hermes"; then DETECTED+=("hermes"); fi
+  # Hermes: command in PATH, config file exists, or explicitly included
+  if have_cmd hermes || [[ -f "$HOME/.hermes/config.yaml" ]] || is_included "hermes"; then
+    if ! is_skipped "hermes" && is_only_allowed "hermes"; then DETECTED+=("hermes"); fi
   fi
 
-  # VSCode / forks: command in PATH OR app directory exists (auto-detected)
-  if have_cmd code || have_cmd cursor || have_cmd antigravity || [[ -d "$HOME/.antigravity-ide" ]]; then
-    if ! is_skipped "vscode"; then DETECTED+=("vscode"); fi
+  # VSCode / forks: command in PATH, app directory exists, or explicitly included
+  if have_cmd code || have_cmd cursor || have_cmd antigravity || [[ -d "$HOME/.antigravity-ide" ]] || is_included "vscode"; then
+    if ! is_skipped "vscode" && is_only_allowed "vscode"; then DETECTED+=("vscode"); fi
   fi
 
-  # OpenClaw: auto-detect if openclaw command exists on the system
-  if have_cmd openclaw; then
-    if ! is_skipped "openclaw"; then DETECTED+=("openclaw"); fi
+  # OpenClaw: auto-detect if openclaw command exists or explicitly included
+  if have_cmd openclaw || is_included "openclaw"; then
+    if ! is_skipped "openclaw" && is_only_allowed "openclaw"; then DETECTED+=("openclaw"); fi
   fi
 
-  # Codex: auto-detect if codex command exists on the system
-  if have_cmd codex; then
-    if ! is_skipped "codex"; then DETECTED+=("codex"); fi
+  # Codex: auto-detect if codex command exists or explicitly included
+  if have_cmd codex || is_included "codex"; then
+    if ! is_skipped "codex" && is_only_allowed "codex"; then DETECTED+=("codex"); fi
   fi
 
-  # Claude: auto-detect if claude or claude-code command exists on the system
-  if have_cmd claude || have_cmd claude-code; then
-    if ! is_skipped "claude"; then DETECTED+=("claude"); fi
+  # Claude: auto-detect if claude or claude-code command exists or explicitly included
+  if have_cmd claude || have_cmd claude-code || is_included "claude"; then
+    if ! is_skipped "claude" && is_only_allowed "claude"; then DETECTED+=("claude"); fi
   fi
 }
 
@@ -218,6 +316,7 @@ host_label() {
 host_key_for_label() {
   case "$1" in
     "ALL") echo "ALL" ;;
+    "Hermes Agent") echo "hermes" ;;
     "VSCode / Forks (Antigravity, Cursor, etc.)") echo "vscode" ;;
     "OpenClaw") echo "openclaw" ;;
     "Claude Code") echo "claude" ;;
@@ -228,6 +327,28 @@ host_key_for_label() {
 }
 
 # ── per-host installers ─────────────────────────────────────────
+
+install_python_adapter() {
+  local display_name="$1"
+  local target="$2"
+  local src_adapter="$3"
+  local hook_hint="$4"
+
+  heading "Installing $display_name adapter"
+  rm -rf "$target"
+  mkdir -p "$target"
+
+  if ! provide_file "sift_core.py" "$target/sift_core.py"; then
+    err "failed to install sift_core.py for $display_name — check $LOG"
+    return 1
+  fi
+  if ! provide_file "$src_adapter" "$target/adapter.py"; then
+    err "failed to install $display_name adapter.py — check $LOG"
+    return 1
+  fi
+
+  log "$display_name adapter files installed at $target — $hook_hint"
+}
 
 install_hermes() {
   heading "Installing Hermes Agent plugin"
@@ -258,8 +379,8 @@ install_hermes() {
 
   if have_cmd hermes; then
     progress_start "enabling sift plugin in Hermes"
-    timeout 10 hermes plugins disable sift 2>/dev/null || true
-    if timeout 10 hermes plugins enable sift; then
+    run_with_timeout 10 hermes plugins disable sift 2>/dev/null || true
+    if run_with_timeout 10 hermes plugins enable sift; then
       progress_done "sift plugin enabled in Hermes"
     else
       warn "hermes plugins enable sift failed — check $LOG"
@@ -271,6 +392,61 @@ install_hermes() {
   fi
 
   log "Hermes plugin installed at $target"
+}
+
+upsert_antigravity_extension() {
+  local ext_json="$1"
+  local ext_uuid="$2"
+  local publisher_uuid="$3"
+  local ext_install_dir="$4"
+  local ext_dir_name="$5"
+  local now_ts="$6"
+
+  python3 - "$ext_json" "$ext_uuid" "$publisher_uuid" "$ext_install_dir" "$ext_dir_name" "$VERSION" "$now_ts" <<'PYEOF'
+import json
+import sys
+
+ext_json, ext_uuid, publisher_uuid, ext_install_dir, ext_dir_name, version, now_ts = sys.argv[1:8]
+
+with open(ext_json, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+if not isinstance(data, list):
+    data = []
+
+# Remove any existing oldtecky.sift entries so re-installs are idempotent.
+data = [
+    entry for entry in data
+    if not (isinstance(entry, dict) and entry.get("identifier", {}).get("id") == "oldtecky.sift")
+]
+
+data.append({
+    "identifier": {"id": "oldtecky.sift", "uuid": ext_uuid},
+    "version": version,
+    "location": {
+        "$mid": 1,
+        "path": ext_install_dir,
+        "scheme": "file",
+    },
+    "relativeLocation": ext_dir_name,
+    "metadata": {
+        "installedTimestamp": int(now_ts),
+        "pinned": False,
+        "source": "gallery",
+        "id": ext_uuid,
+        "publisherId": publisher_uuid,
+        "publisherDisplayName": "oldtecky",
+        "targetPlatform": "universal",
+        "updated": False,
+        "private": False,
+        "isPreReleaseVersion": False,
+        "hasPreReleaseVersion": False,
+    },
+})
+
+with open(ext_json, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+PYEOF
 }
 
 install_vscode() {
@@ -310,7 +486,7 @@ curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | b
 
 ## Usage
 
-The extension is a pass-through adapter — it registers as a VSCode extension presence but does not modify editor behavior. Tool call guardrails are handled by the sift_core module.
+The extension is a pass-through adapter — it registers as a VSCode extension presence (`sift.helloWorld`) without modifying editor behavior. Tool call guardrails are handled by `sift_core`.
 
 ## License
 
@@ -334,7 +510,12 @@ READMEEOF
   ],
   "main": "./extension.js",
   "contributes": {
-    "commands": []
+    "commands": [
+      {
+        "command": "sift.helloWorld",
+        "title": "Sift: Check Status"
+      }
+    ]
   }
 }
 PKGEOF
@@ -344,165 +525,123 @@ PKGEOF
   if have_cmd vsce; then
     progress_done "vsce already available"
   elif have_cmd npm; then
-    NPM_PREFIX="$(npm config get prefix 2>/dev/null || echo "")"
-    if [[ -n "$NPM_PREFIX" ]]; then
-      export PATH="$NPM_PREFIX/bin:$PATH"
+    local npm_prefix
+    npm_prefix="$(npm config get prefix 2>/dev/null || echo "")"
+    if [[ -n "$npm_prefix" ]]; then
+      export PATH="$npm_prefix/bin:$PATH"
     fi
-    if timeout 60 npm install -g vsce --silent 2>>"$LOG" || timeout 60 npm install -g vsce --force --silent 2>>"$LOG"; then
+    if run_with_timeout 60 npm install -g vsce --silent 2>>"$LOG" || run_with_timeout 60 npm install -g vsce --force --silent 2>>"$LOG"; then
       progress_done "vsce installed"
     else
       progress_fail "vsce install failed — see $LOG"
       warn "VSCode extension will not be auto-installed"
       err "Install manually: npm install -g vsce --force && cd $target && vsce package"
-      return 1  # vsce install failure is tracked
+      return 1
     fi
   else
     progress_fail "npm not found — cannot install VSCode extension"
     warn "VSCode extension will not be auto-installed"
     err "Install npm first, then: cd $target && npm install -g vsce && vsce package"
-    return 1  # missing npm is tracked
+    return 1
   fi
 
-  # Package as .vsix (no TypeScript compilation needed for plain JS)
+  # Package as .vsix
   progress_start "building sift VSCode extension (.vsix)"
-  if (cd "$target" && timeout 120 vsce package --out "$target/sift.vsix" 2>>"$LOG"); then
+  if (cd "$target" && run_with_timeout 120 vsce package --out "$target/sift.vsix" 2>>"$LOG"); then
     progress_done "sift.vsix built"
   else
     progress_fail "vsce package failed — see $LOG"
     warn "VSCode extension build skipped"
     err "Try manually: cd $target && vsce package"
-    return 1  # vsce package failure is tracked
+    return 1
   fi
+
+  # Install into VSCode / Cursor if CLI is available (non-fatal)
+  local ide_cmd
+  for ide_cmd in code cursor; do
+    if have_cmd "$ide_cmd"; then
+      if run_with_timeout 30 "$ide_cmd" --install-extension "$target/sift.vsix" --force >>"$LOG" 2>&1; then
+        progress_done "sift installed in $ide_cmd"
+      else
+        warn "$ide_cmd --install-extension failed — see $LOG"
+      fi
+    fi
+  done
 
   # Install into Antigravity IDE (VS Code fork extensions dir)
   local antigravity_ext_dir="$HOME/.antigravity-ide/extensions"
   if [[ -d "$HOME/.antigravity-ide" ]]; then
-    progress_start "installing sift into Antigravity IDE"
+    if ! have_cmd unzip; then
+      warn "unzip not found — cannot extract sift.vsix into Antigravity IDE"
+      return 1
+    fi
 
-    # VS Code forks expect directory naming: publisher.name-version-targetPlatform
-    # and registration in extensions.json with UUIDs
+    progress_start "installing sift into Antigravity IDE"
     local ext_dir_name="oldtecky.sift-${VERSION}-universal"
     local ext_install_dir="$antigravity_ext_dir/$ext_dir_name"
     rm -rf "$ext_install_dir"
     mkdir -p "$ext_install_dir"
 
-    if cd "$ext_install_dir" && unzip -o "$target/sift.vsix" -d "$ext_install_dir" 2>>"$LOG"; then
-      # Move extension/ contents up to the extension root (VSCode forks expect package.json at root)
+    if unzip -o "$target/sift.vsix" -d "$ext_install_dir" >>"$LOG" 2>&1; then
       if [[ -d "$ext_install_dir/extension" ]]; then
         mv "$ext_install_dir/extension/"* "$ext_install_dir/" 2>>"$LOG"
         rmdir "$ext_install_dir/extension" 2>/dev/null || true
       fi
 
-      # Generate UUIDs for extension registration
       local ext_uuid publisher_uuid
-      ext_uuid=$(python3 -c "import uuid; print(str(uuid.uuid4()))" 2>/dev/null || python3 -c "import sys; sys.stdout.write('11111111-1111-1111-1111-111111111111')")
-      publisher_uuid=$(python3 -c "import uuid; print(str(uuid.uuid4()))" 2>/dev/null || python3 -c "import sys; sys.stdout.write('22222222-2222-2222-2222-222222222222')")
+      ext_uuid=$(python3 -c "import uuid; print(str(uuid.uuid4()))" 2>/dev/null || echo "11111111-1111-1111-1111-111111111111")
+      publisher_uuid=$(python3 -c "import uuid; print(str(uuid.uuid4()))" 2>/dev/null || echo "22222222-2222-2222-2222-222222222222")
 
-      # Add entry to extensions.json
       local ext_json="$antigravity_ext_dir/extensions.json"
       local now_ts
-      now_ts=$(date +%s)000
+      now_ts="$(date +%s)000"
 
       if [[ -f "$ext_json" ]]; then
-        # Use Python to properly append to the JSON array
-        python3 -c "
-import json, sys
-path = '$ext_json'
-with open(path) as f:
-    data = json.load(f)
-new_entry = {
-    'identifier': {'id': 'oldtecky.sift', 'uuid': '$ext_uuid'},
-    'version': '$VERSION',
-    'location': {
-        '\$mid': 1,
-        'path': '$ext_install_dir',
-        'scheme': 'file'
-    },
-    'relativeLocation': '$ext_dir_name',
-    'metadata': {
-        'installedTimestamp': $now_ts,
-        'pinned': False,
-        'source': 'gallery',
-        'id': '$ext_uuid',
-        'publisherId': '$publisher_uuid',
-        'publisherDisplayName': 'oldtecky',
-        'targetPlatform': 'universal',
-        'updated': False,
-        'private': False,
-        'isPreReleaseVersion': False,
-        'hasPreReleaseVersion': False
-    }
-}
-data.append(new_entry)
-with open(path, 'w') as f:
-    json.dump(data, f, indent=2)
-" 2>>"$LOG"
-        progress_done "sift installed in Antigravity IDE"
+        if upsert_antigravity_extension "$ext_json" "$ext_uuid" "$publisher_uuid" "$ext_install_dir" "$ext_dir_name" "$now_ts" 2>>"$LOG"; then
+          progress_done "sift installed in Antigravity IDE"
+        else
+          progress_fail "failed to update extensions.json"
+          return 1
+        fi
       else
         progress_fail "extensions.json not found"
         err "Extensions not registered — Antigravity IDE may not detect sift"
-        return 0  # non-fatal
+        return 0
       fi
     else
       progress_fail "unzip failed — see $LOG"
       err "Copy $target/sift.vsix to $antigravity_ext_dir/ manually"
-      return 1  # unzip failure is tracked
+      return 1
     fi
   else
-    warn "Antigravity IDE not found at ~/.antigravity-ide — .vsix saved at $target/sift.vsix"
-    log "Install manually: extract sift.vsix into ~/.antigravity-ide/extensions/oldtecky.sift-${VERSION}-universal/"
-    return 0  # no Antigravity IDE — not a failure, .vsix is available
+    log "Antigravity IDE not found at ~/.antigravity-ide — .vsix saved at $target/sift.vsix"
   fi
 
   log "VSCode extension adapter installed at $target"
 }
 
 install_openclaw() {
-  heading "Installing OpenClaw adapter"
-  local target="$INSTALL_DIR/adapters/openclaw"
-  rm -rf "$target"
-  mkdir -p "$target"
-  if ! provide_file "sift_core.py" "$target/sift_core.py"; then
-    err "failed to install sift_core.py for OpenClaw — check $LOG"
-    return 1
-  fi
-  if ! provide_file "adapters/openclaw/adapter.py" "$target/adapter.py"; then
-    err "failed to install OpenClaw adapter.py — check $LOG"
-    return 1
-  fi
-  log "OpenClaw adapter files installed at $target — wire adapter.on_tool_start / on_tool_result into OpenClaw hooks"
+  install_python_adapter \
+    "OpenClaw" \
+    "$INSTALL_DIR/adapters/openclaw" \
+    "adapters/openclaw/adapter.py" \
+    "wire adapter.on_tool_start / on_tool_result into OpenClaw hooks"
 }
 
 install_codex() {
-  heading "Installing Codex CLI adapter"
-  local target="$INSTALL_DIR/adapters/codex"
-  rm -rf "$target"
-  mkdir -p "$target"
-  if ! provide_file "sift_core.py" "$target/sift_core.py"; then
-    err "failed to install sift_core.py for Codex — check $LOG"
-    return 1
-  fi
-  if ! provide_file "adapters/codex/adapter.py" "$target/adapter.py"; then
-    err "failed to install Codex adapter.py — check $LOG"
-    return 1
-  fi
-  log "Codex adapter files installed at $target — wire adapter.before_tool_call / after_tool_call into Codex"
+  install_python_adapter \
+    "Codex CLI" \
+    "$INSTALL_DIR/adapters/codex" \
+    "adapters/codex/adapter.py" \
+    "wire adapter.before_tool_call / after_tool_call into Codex"
 }
 
 install_claude() {
-  heading "Installing Claude Code adapter"
-  local target="$INSTALL_DIR/adapters/claude-code"
-  rm -rf "$target"
-  mkdir -p "$target"
-  if ! provide_file "sift_core.py" "$target/sift_core.py"; then
-    err "failed to install sift_core.py for Claude Code — check $LOG"
-    return 1
-  fi
-  if ! provide_file "adapters/claude-code/adapter.py" "$target/adapter.py"; then
-    err "failed to install Claude Code adapter.py — check $LOG"
-    return 1
-  fi
-  log "Claude Code adapter files installed at $target — wire adapter.pre_tool_use / post_tool_use into Claude Code"
+  install_python_adapter \
+    "Claude Code" \
+    "$INSTALL_DIR/adapters/claude-code" \
+    "adapters/claude-code/adapter.py" \
+    "wire adapter.pre_tool_use / post_tool_use into Claude Code"
 }
 
 # ── terminal logo ─────────────────────────────────────────────────
@@ -546,6 +685,13 @@ show_menu() {
   done
   items+=("QUIT")
 
+  # Non-interactive mode (--yes or no TTY): default to ALL without clearing screen
+  if [[ "$NON_INTERACTIVE" -eq 1 || ! -t 0 ]]; then
+    MENU_CHOICE="ALL"
+    log "non-interactive — defaulting to ALL"
+    return
+  fi
+
   local total=${#items[@]}
   local selected=0
 
@@ -573,21 +719,12 @@ show_menu() {
 
   draw
 
-  # Non-interactive mode: default to ALL (no TTY)
-  if [[ ! -t 0 ]]; then
-    echo -ne "\033[?25h"
-    MENU_CHOICE="ALL"
-    log "non-interactive — defaulting to ALL"
-    return
-  fi
-
   local idle=0
   while true; do
-    # Read first byte (wait up to 30s)
     IFS= read -rsn1 -t 30 key || {
       idle=$((idle + 1))
       if [[ $idle -ge 3 ]]; then
-        echo -ne "\\033[?25h"
+        echo -ne "\033[?25h"
         err "no input for 90 seconds — defaulting to ALL"
         MENU_CHOICE="ALL"
         return
@@ -644,7 +781,7 @@ run_choice() {
         openclaw) install_openclaw || failed=1 ;;
         codex)    install_codex || failed=1 ;;
         claude)   install_claude || failed=1 ;;
-        "")       log "unknown choice: $choice" ;;
+        "")       log "unknown choice: $choice" ; failed=1 ;;
       esac
       ;;
   esac
@@ -687,16 +824,21 @@ show_summary() {
 }
 
 main() {
+  parse_args "$@"
+  init_host_filters
+
   OS="$(os_detect)"
   log "OS: $OS"
   mkdir -p "$INSTALL_DIR"
 
-  # Show what was detected (and why skipped)
   if [[ ${#SKIP_ARRAY[@]:-0} -gt 0 ]]; then
     log "Skipping hosts: ${SKIP_ARRAY[*]:-}"
   fi
   if [[ ${#INCLUDE_ARRAY[@]:-0} -gt 0 ]]; then
     log "Including hosts: ${INCLUDE_ARRAY[*]:-}"
+  fi
+  if [[ ${#ONLY_ARRAY[@]:-0} -gt 0 ]]; then
+    log "Only hosts: ${ONLY_ARRAY[*]:-}"
   fi
 
   if ! ensure_tools; then
@@ -711,15 +853,17 @@ main() {
     exit 1
   fi
 
+  # Always install core module to ~/.sift/sift_core.py
+  if ! provide_file "sift_core.py" "$INSTALL_DIR/sift_core.py"; then
+    err "core file not available locally or on GitHub — check $LOG"
+    show_summary 1
+    exit 1
+  fi
+
   detect_hosts
 
   if [[ ${#DETECTED[@]} -eq 0 ]]; then
-    log "No supported hosts detected. Installing core only."
-    if ! provide_file "sift_core.py" "$INSTALL_DIR/sift_core.py"; then
-      err "core file not available locally or on GitHub — check $LOG"
-      show_summary 1
-      exit 1
-    fi
+    log "No supported hosts detected. Installed core only."
     show_summary 0
     exit 0
   fi

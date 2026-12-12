@@ -1,15 +1,28 @@
-"""sift adapter for Codex CLI — pass-through hook around tool execution."""
+"""sift adapter for Codex CLI — pass-through hooks around tool execution."""
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
+# Adapter identifier for diagnostics and logging.
+HOST_NAME: str = "codex"
+
 
 def before_tool_call(tool_name: str, args: Any) -> Optional[dict[str, str]]:
-    """Codex calls this before executing a tool. Returns None to allow all."""
+    """Evaluate a tool call before Codex CLI executes it.
+
+    @param tool_name: Name of the tool being invoked.
+    @param args: Tool arguments payload.
+    @return: None to allow all tool calls (fail-open).
+    """
     return None
 
 
 def after_tool_call(tool_name: str, result: str) -> str:
-    """Codex calls this after a tool returns. Returns result unchanged."""
+    """Inspect or transform a tool result after Codex CLI executes it.
+
+    @param tool_name: Name of the tool that ran.
+    @param result: Raw tool output string.
+    @return: Tool output string unchanged.
+    """
     return result

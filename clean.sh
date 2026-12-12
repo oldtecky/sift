@@ -13,19 +13,83 @@ err() { echo "[sift-clean] ERROR: $*" >&2; }
 warn() { echo "[sift-clean] WARNING: $*" >&2; }
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
+# Portable timeout wrapper (uses timeout or gtimeout when available)
+run_with_timeout() {
+  local secs="$1"
+  shift
+  if have_cmd timeout; then
+    timeout "$secs" "$@"
+  elif have_cmd gtimeout; then
+    gtimeout "$secs" "$@"
+  else
+    "$@"
+  fi
+}
+
+print_usage() {
+  cat <<EOF
+sift clean v$VERSION — remove all sift installation artifacts
+
+Usage:
+  ./clean.sh [options]
+
+Options:
+  -h, --help    Show this help message and exit
+EOF
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    *)
+      err "Unknown option: $arg"
+      print_usage >&2
+      exit 1
+      ;;
+  esac
+done
+
 echo ""
 echo "=========================================="
 echo "  sift clean — removing all artifacts"
 echo "=========================================="
 
-# ── remove Antigravity IDE sift extension ─────────────────────────
+# ── remove Antigravity IDE sift extension & registration ─────────
 
-antigravity_ext_dir="$HOME/.antigravity-ide/extensions/oldtecky.sift-${VERSION}-universal"
+antigravity_ext_root="$HOME/.antigravity-ide/extensions"
+antigravity_ext_dir="$antigravity_ext_root/oldtecky.sift-${VERSION}-universal"
 if [[ -d "$antigravity_ext_dir" ]]; then
   rm -rf "$antigravity_ext_dir"
   log "removed $antigravity_ext_dir"
 else
   log "$antigravity_ext_dir not found — skipping"
+fi
+
+antigravity_ext_json="$antigravity_ext_root/extensions.json"
+if [[ -f "$antigravity_ext_json" ]] && have_cmd python3; then
+  python3 - "$antigravity_ext_json" <<'PYEOF'
+import json
+import sys
+
+path = sys.argv[1]
+try:
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        filtered = [
+            entry for entry in data
+            if not (isinstance(entry, dict) and entry.get("identifier", {}).get("id") == "oldtecky.sift")
+        ]
+        if len(filtered) != len(data):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(filtered, f, indent=2)
+except Exception as exc:
+    sys.stderr.write(f"[sift-clean] WARNING: failed to clean {path}: {exc}\n")
+PYEOF
+  log "cleaned oldtecky.sift entry from $antigravity_ext_json"
 fi
 
 # ── remove ~/.sift ──────────────────────────────────────────────
@@ -49,8 +113,8 @@ fi
 # ── disable sift in Hermes (if enabled) ─────────────────────────
 
 if have_cmd hermes; then
-  if hermes plugins list 2>/dev/null | grep -q "sift"; then
-    hermes plugins disable sift 2>/dev/null && log "disabled sift plugin in Hermes" || \
+  if run_with_timeout 10 hermes plugins list 2>/dev/null | grep -q "sift"; then
+    run_with_timeout 10 hermes plugins disable sift 2>/dev/null && log "disabled sift plugin in Hermes" || \
       warn "failed to disable sift plugin — run: hermes plugins disable sift"
   else
     log "sift not in Hermes plugin list — skipping disable"
@@ -62,10 +126,9 @@ fi
 # ── remove OPENROUTER_API_KEY from shell configs (old installs) ─
 
 for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-  if [[ -f "$rc" ]] && grep -q "OPENROUTER_API_KEY" "$rc" 2>/dev/null; then
-    # Create backup and remove lines containing OPENROUTER_API_KEY
+  if [[ -f "$rc" ]] && grep -qE "^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY=" "$rc" 2>/dev/null; then
     cp "$rc" "$rc.bak.$(date +%s)"
-    grep -v "OPENROUTER_API_KEY" "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
+    grep -vE "^[[:space:]]*(export[[:space:]]+)?OPENROUTER_API_KEY=" "$rc" > "$rc.tmp" && mv "$rc.tmp" "$rc"
     log "removed OPENROUTER_API_KEY from $rc (backup saved as $rc.bak.*)"
   fi
 done
