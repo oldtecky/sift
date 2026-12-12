@@ -1,39 +1,76 @@
-# sift
+# Sift — Cross-Host AI Guardrail Installer
 
-Cross-tool AI guardrails for Hermes Agent, OpenClaw, Codex, Claude Code, and VSCode forks.
+Sift installs cross-tool AI guardrails (pre-tool-call screening + result transformation) across your AI agent harnesses and IDEs with a single command.
 
-One command installs everywhere:
+## One-Command Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oldtecky/sift/master/install.sh | bash
 ```
 
-## What it does
+## What Sift Does
 
-- **pre_tool_call guardrail** — before high-impact tools (`terminal`, `write_file`, `patch`, `execute_code`), asks Perplexity's `pplx-decider-v1.3` (via OpenRouter Decisions API) for a risk score and prompt-injection probability. Blocks ≥0.80 injection, routes ≥1.65 risk to confirmation, otherwise allows.
-- **transform_tool_result filter** — on web/search output >500 chars, checks for agent-targeted prompt instructions; ≥0.80 prepends a warning banner.
-- **Fail-open** — timeout, network error, or HTTP 429 lets the call through.
-- **Token-efficient** — safe read-only terminal commands (`ls`, `git status`, `cat`, etc.) skip the API; identical calls are cached (5 min TTL).
+Detects installed hosts on your system and installs sift adapters for each one. All adapters are **pass-through** by default — no external API calls, no blocking, no configuration needed.
 
-## Hosts
+| Host | Install Target | Auto-Detected |
+|------|---------------|---------------|
+| Hermes Agent | `~/.hermes/plugins/sift/` | ✅ Yes |
+| VSCode / Antigravity / Cursor | VSCode extensions dir | ✅ Yes |
+| OpenClaw | `~/.sift/adapters/openclaw/` | ✅ Yes (if `openclaw` in PATH) |
+| Codex CLI | `~/.sift/adapters/codex/` | Opt-in only |
+| Claude Code | `~/.sift/adapters/claude-code/` | Opt-in only |
 
-| Host | Install target |
-|------|---------------|
-| Hermes Agent | `~/.hermes/plugins/sift/` (Python plugin) |
-| VSCode / Antigravity / Cursor | `adapters/vscode/extension.ts` |
-| OpenClaw | `adapters/openclaw/adapter.py` |
-| Codex CLI | `adapters/codex/adapter.py` |
-| Claude Code | `adapters/claude-code/adapter.py` |
+## Environment Variables
 
-## Update / uninstall
+| Variable | Purpose | Example |
+|----------|---------|---------|
+| `SIFT_SKIP_HOSTS` | Skip detected hosts | `SIFT_SKIP_HOSTS="openclaw,codex"` |
+| `SIFT_INCLUDE_HOSTS` | Force-include opt-in hosts | `SIFT_INCLUDE_HOSTS="openclaw,codex"` |
+| `SIFT_VERSION` | Version for clean.sh | `SIFT_VERSION="0.0.1"` |
 
-- Re-run the curl command to overwrite and update.
-- `pip uninstall sift-guard` if installed via pip.
-- Delete `~/.sift` and host plugin dirs to remove.
+## Uninstall / Clean
 
-## Config
+```bash
+curl -fsSL https://raw.githubusercontent.com/oldtechnologies/sift/master/clean.sh | bash
+```
 
-Set `OPENROUTER_API_KEY` (OpenRouter keys page). Tune via env:
-- `SIFT_INJECTION_BLOCK` (default 0.80)
-- `SIFT_RISK_APPROVE` (default 1.65)
-- `SIFT_CACHE_TTL` (default 300s)
+Or run locally: `./clean.sh`
+
+## Project Structure
+
+```
+sift/
+├── install.sh           # One-command cross-host installer
+├── clean.sh             # Complete uninstall script
+├── sift_core.py         # Shared core utilities (safe-terminal detection, cache)
+├── README.md            # This file
+├── adapters/
+│   ├── hermes/          # Hermes Agent plugin
+│   │   ├── __init__.py  # Plugin entry point
+│   │   └── plugin.yaml  # Hermes plugin manifest
+│   ├── vscode/          # VSCode / Antigravity / Cursor extension
+│   │   ├── extension.js # Extension main entry
+│   │   ├── LICENSE      # MIT License
+│   │   └── extension.ts # TypeScript source (if compiled)
+│   ├── openclaw/        # OpenClaw adapter
+│   │   └── adapter.py   # Pass-through hooks
+│   ├── codex/           # Codex CLI adapter
+│   │   └── adapter.py   # Pass-through hooks
+│   └── claude-code/     # Claude Code adapter
+│       └── adapter.py   # Pass-through hooks
+└── tests/
+    ├── test_sift_core.py
+    └── test_install_sandbox.py
+```
+
+## Design Principles
+
+- **Fail-open**: Never blocks the agent loop on timeout or network error
+- **No external API calls**: All adapters are pass-through by default
+- **No configuration required**: Works out of the box
+- **Non-fatal VSCode extension**: If vsce/npm/unzip is missing, the rest of the install continues
+- **Clean uninstall**: `clean.sh` removes all artifacts everywhere
+
+## License
+
+MIT License
