@@ -186,6 +186,7 @@ class TestInstallAndCleanSandbox(unittest.TestCase):
             "progress_done()",
             "heading()",
             "run_with_timeout()",
+            "adapters/vscode/icon.png",
         ]
         for snippet in required_snippets:
             self.assertIn(snippet, content, f"Missing expected snippet in install.sh: {snippet}")

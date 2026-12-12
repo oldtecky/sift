@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="Sift logo" width="128" />
+</p>
+
 # Sift — Cross-Host AI Guardrail Installer
 
 Sift installs cross-tool AI guardrails (pre-tool-call screening + result transformation) across your AI agent harnesses and IDEs with a single command. Zero configuration, no external API calls, fail-open by design.
@@ -98,6 +102,8 @@ sift/
 ├── sift_core.py               # Shared core utilities (safe-terminal, bounded TTL cache, protocol)
 ├── sift_cli.py                # CLI entrypoint (status, doctor, check, version)
 ├── README.md                  # This file
+├── assets/
+│   └── logo.png               # Sift project logo (2048x2048)
 ├── adapters/
 │   ├── hermes/                # Hermes Agent plugin
 │   │   ├── __init__.py        # Plugin entry point (pre_tool_call, transform_tool_result)
@@ -105,6 +111,7 @@ sift/
 │   ├── vscode/                # VSCode / Antigravity / Cursor extension
 │   │   ├── extension.js       # Extension main entry (activates on startup)
 │   │   ├── extension.ts       # TypeScript reference source
+│   │   ├── icon.png           # 256x256 extension icon for .vsix packaging
 │   │   └── LICENSE            # MIT License
 │   ├── openclaw/              # OpenClaw adapter
 │   │   └── adapter.py         # Pass-through hooks (on_tool_start, on_tool_result)

@@ -464,6 +464,13 @@ install_vscode() {
     return 1
   fi
 
+  local icon_line=""
+  if provide_file "adapters/vscode/icon.png" "$target/icon.png"; then
+    icon_line='"icon": "icon.png",'
+  else
+    warn "VSCode icon.png not found — packaging without custom icon"
+  fi
+
   # Write README.md for VSCode extension
   cat > "$target/README.md" <<'READMEEOF'
 # Sift
@@ -501,6 +508,7 @@ READMEEOF
   "description": "Cross-tool AI guardrails for Hermes Agent, OpenClaw, Codex, Claude Code, and VSCode forks.",
   "version": "$VERSION",
   "publisher": "oldtecky",
+  $icon_line
   "repository": "https://github.com/oldtecky/sift",
   "engines": {
     "vscode": "^1.80.0"
