@@ -193,13 +193,13 @@ detect_hosts() {
     if ! is_skipped "openclaw"; then DETECTED+=("openclaw"); fi
   fi
 
-  # Codex: only included via SIFT_INCLUDE_HOSTS (opt-in)
-  if is_included "codex" && have_cmd codex; then
+  # Codex: auto-detect if codex command exists on the system
+  if have_cmd codex; then
     if ! is_skipped "codex"; then DETECTED+=("codex"); fi
   fi
 
-  # Claude: only included via SIFT_INCLUDE_HOSTS (opt-in)
-  if is_included "claude" && ( have_cmd claude || have_cmd claude-code ); then
+  # Claude: auto-detect if claude or claude-code command exists on the system
+  if have_cmd claude || have_cmd claude-code; then
     if ! is_skipped "claude"; then DETECTED+=("claude"); fi
   fi
 }
