@@ -80,6 +80,7 @@ class TestInstallAndCleanSandbox(unittest.TestCase):
 
         res = _run_script(INSTALL_SH, self.sandbox_home, args=["--yes"])
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("SIFT ", res.stdout)
 
         target = self.sandbox_home / ".hermes" / "plugins" / "sift"
         self.assertTrue((target / "__init__.py").is_file())
@@ -187,6 +188,7 @@ class TestInstallAndCleanSandbox(unittest.TestCase):
             "heading()",
             "run_with_timeout()",
             "adapters/vscode/icon.png",
+            "exec 3</dev/tty",
         ]
         for snippet in required_snippets:
             self.assertIn(snippet, content, f"Missing expected snippet in install.sh: {snippet}")

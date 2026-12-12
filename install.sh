@@ -693,18 +693,28 @@ show_menu() {
   done
   items+=("QUIT")
 
-  # Non-interactive mode (--yes or no TTY): default to ALL without clearing screen
-  if [[ "$NON_INTERACTIVE" -eq 1 || ! -t 0 ]]; then
+  # Non-interactive mode (--yes, or no interactive TTY available):
+  # print logo once and default to ALL without clearing screen.
+  if [[ "$NON_INTERACTIVE" -eq 1 ]] || { [[ ! -t 0 ]] && { [[ ! -t 1 ]] || [[ ! -r /dev/tty ]]; }; }; then
+    print_logo
     MENU_CHOICE="ALL"
     log "non-interactive — defaulting to ALL"
     return
   fi
 
+  # Support both direct execution (stdin is TTY) and `curl ... | bash` (read from /dev/tty)
+  if [[ -t 0 ]]; then
+    exec 3<&0
+  else
+    exec 3</dev/tty
+  fi
+
   local total=${#items[@]}
   local selected=0
 
-  # Hide cursor
+  # Hide cursor and ensure it is restored on interrupt/exit
   echo -ne "\033[?25l"
+  trap 'echo -ne "\033[?25h"; exec 3<&- 2>/dev/null || true' INT TERM
 
   draw() {
     clear
@@ -729,10 +739,12 @@ show_menu() {
 
   local idle=0
   while true; do
-    IFS= read -rsn1 -t 30 key || {
+    IFS= read -rsn1 -u 3 -t 30 key || {
       idle=$((idle + 1))
       if [[ $idle -ge 3 ]]; then
         echo -ne "\033[?25h"
+        exec 3<&- 2>/dev/null || true
+        trap - INT TERM
         err "no input for 90 seconds — defaulting to ALL"
         MENU_CHOICE="ALL"
         return
@@ -742,8 +754,8 @@ show_menu() {
     idle=0
 
     if [[ "$key" == $'\x1b' ]]; then
-      IFS= read -rsn1 -t 1 key2 || key2=""
-      IFS= read -rsn1 -t 1 key3 || key3=""
+      IFS= read -rsn1 -u 3 -t 1 key2 || key2=""
+      IFS= read -rsn1 -u 3 -t 1 key3 || key3=""
       case "${key2}${key3}" in
         '[A') selected=$(( (selected - 1 + total) % total )) ; draw ;;
         '[B') selected=$(( (selected + 1) % total )) ; draw ;;
@@ -753,8 +765,10 @@ show_menu() {
     fi
   done
 
-  # Show cursor
+  # Show cursor and close menu fd
   echo -ne "\033[?25h"
+  exec 3<&- 2>/dev/null || true
+  trap - INT TERM
   MENU_CHOICE="${items[$selected]}"
 }
 
