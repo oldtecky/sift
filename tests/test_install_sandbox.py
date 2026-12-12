@@ -195,6 +195,260 @@ class TestInstallAndCleanSandbox(unittest.TestCase):
         self.assertNotIn("setup_api_key", content)
         self.assertNotIn("openrouter", content)
 
+    def test_cli_invalid_and_missing_args(self) -> None:
+        res_unknown = _run_script(INSTALL_SH, self.sandbox_home, args=["--unknown-flag"])
+        self.assertEqual(res_unknown.returncode, 1)
+        self.assertIn("Unknown option", res_unknown.stderr)
+
+        res_skip_missing = _run_script(INSTALL_SH, self.sandbox_home, args=["--skip"])
+        self.assertEqual(res_skip_missing.returncode, 1)
+        self.assertIn("--skip requires", res_skip_missing.stderr)
+
+        res_only_missing = _run_script(INSTALL_SH, self.sandbox_home, args=["--only"])
+        self.assertEqual(res_only_missing.returncode, 1)
+        self.assertIn("--only requires", res_only_missing.stderr)
+
+    def test_csv_filters_with_whitespace_and_equals_syntax(self) -> None:
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "openclaw")
+        _create_fake_cmd(bindir, "codex")
+        _create_fake_cmd(bindir, "claude")
+
+        res = _run_script(
+            INSTALL_SH,
+            self.sandbox_home,
+            extra_env={"PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"},
+            args=["--skip=openclaw, codex ", "--yes"],
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertFalse((self.sandbox_home / ".sift" / "adapters" / "openclaw").exists())
+        self.assertFalse((self.sandbox_home / ".sift" / "adapters" / "codex").exists())
+        self.assertTrue((self.sandbox_home / ".sift" / "adapters" / "claude-code" / "adapter.py").is_file())
+
+    def test_include_and_only_env_vars_and_claude_code_alias(self) -> None:
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "claude-code")
+
+        res = _run_script(
+            INSTALL_SH,
+            self.sandbox_home,
+            extra_env={
+                "PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}",
+                "SIFT_INCLUDE_HOSTS": "codex",
+                "SIFT_ONLY_HOSTS": "claude, codex",
+            },
+            args=["--yes"],
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertTrue((self.sandbox_home / ".sift" / "adapters" / "claude-code" / "adapter.py").is_file())
+        self.assertTrue((self.sandbox_home / ".sift" / "adapters" / "codex" / "adapter.py").is_file())
+
+    def test_hermes_cli_enable_and_idempotent_rerun(self) -> None:
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        hermes_log = self.sandbox_home / "hermes_calls.log"
+        _create_fake_cmd(
+            bindir,
+            "hermes",
+            f"#!/usr/bin/env bash\necho \"$*\" >> {str(hermes_log)!r}\nexit 0\n",
+        )
+
+        env = {"PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"}
+        res1 = _run_script(INSTALL_SH, self.sandbox_home, extra_env=env, args=["--yes"])
+        self.assertEqual(res1.returncode, 0, msg=res1.stdout + res1.stderr)
+        res2 = _run_script(INSTALL_SH, self.sandbox_home, extra_env=env, args=["--yes"])
+        self.assertEqual(res2.returncode, 0, msg=res2.stdout + res2.stderr)
+
+        calls = hermes_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls.count("plugins enable sift"), 2)
+
+    def test_vscode_antigravity_empty_extensions_json_and_idempotency(self) -> None:
+        import zipfile
+
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "code", "#!/usr/bin/env bash\nexit 0\n")
+        _create_fake_cmd(
+            bindir,
+            "vsce",
+            (
+                "#!/usr/bin/env bash\n"
+                "out=''\n"
+                "while [[ $# -gt 0 ]]; do\n"
+                "  if [[ \"$1\" == '--out' ]]; then out=\"$2\"; shift 2; else shift; fi\n"
+                "done\n"
+                "python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1], \"w\"); z.writestr(\"extension/package.json\", \"{}\"); z.close()' \"$out\"\n"
+            ),
+        )
+
+        ext_root = self.sandbox_home / ".antigravity-ide" / "extensions"
+        ext_root.mkdir(parents=True)
+        ext_json = ext_root / "extensions.json"
+        ext_json.write_text("", encoding="utf-8")
+
+        env = {"PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"}
+        res1 = _run_script(INSTALL_SH, self.sandbox_home, extra_env=env, args=["--yes"])
+        self.assertEqual(res1.returncode, 0, msg=res1.stdout + res1.stderr)
+        res2 = _run_script(INSTALL_SH, self.sandbox_home, extra_env=env, args=["--yes"])
+        self.assertEqual(res2.returncode, 0, msg=res2.stdout + res2.stderr)
+
+        data = json.loads(ext_json.read_text(encoding="utf-8"))
+        sift_entries = [e for e in data if e.get("identifier", {}).get("id") == "oldtecky.sift"]
+        self.assertEqual(len(sift_entries), 1)
+
+    def test_missing_curl_and_wget_aborts_cleanly(self) -> None:
+        # Empty PATH with only bash builtin/python3, no curl or wget
+        bindir = self.sandbox_home / "empty_bin"
+        bindir.mkdir()
+        # Symlink only bash, python3, uname, dirname, mkdir, rm, cat, etc. without curl/wget
+        for tool in ("bash", "uname", "dirname", "mkdir", "rm", "cp", "cat", "date"):
+            found = shutil.which(tool, path=ISOLATED_BASE_PATH)
+            if found:
+                (bindir / tool).symlink_to(found)
+        (bindir / "python3").symlink_to(os.sys.executable)
+
+        res = _run_script(
+            INSTALL_SH,
+            self.sandbox_home,
+            extra_env={"PATH": str(bindir)},
+            args=["--yes"],
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("neither curl nor wget found", res.stderr)
+
+    def _run_in_pty(self, keystrokes: list[bytes], extra_env: Optional[dict[str, str]] = None, args: Optional[list[str]] = None) -> tuple[int, str]:
+        import pty
+        import select
+        import time
+
+        master_fd, slave_fd = pty.openpty()
+        env = os.environ.copy()
+        env["HOME"] = str(self.sandbox_home)
+        env["REPO_RAW"] = "https://raw.githubusercontent.com/nonexistent/repo/master"
+        env["PATH"] = f"{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"
+        env["TERM"] = "xterm-256color"
+        if extra_env:
+            env.update(extra_env)
+
+        proc = subprocess.Popen(
+            ["bash", str(INSTALL_SH), *(args or [])],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            cwd=str(SIFT_PROJECT),
+            start_new_session=True,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+
+        output = bytearray()
+        deadline = time.monotonic() + 10.0
+
+        def drain(wait_s: float = 0.15) -> None:
+            end = time.monotonic() + wait_s
+            while time.monotonic() < end:
+                r, _, _ = select.select([master_fd], [], [], 0.05)
+                if not r:
+                    continue
+                try:
+                    chunk = os.read(master_fd, 4096)
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                except OSError:
+                    break
+
+        try:
+            # Wait for menu prompt before sending keystrokes
+            while time.monotonic() < deadline:
+                drain(0.1)
+                if b"Where do you want to install?" in output or proc.poll() is not None:
+                    break
+
+            for seq in keystrokes:
+                os.write(master_fd, seq)
+                drain(0.15)
+
+            while proc.poll() is None and time.monotonic() < deadline:
+                drain(0.1)
+            drain(0.1)
+            if proc.poll() is None:
+                proc.kill()
+        finally:
+            os.close(master_fd)
+
+        return proc.wait(timeout=5), output.decode("utf-8", errors="replace")
+
+    def test_interactive_menu_arrow_keys_and_jk_selection(self) -> None:
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "openclaw")
+        _create_fake_cmd(bindir, "codex")
+
+        # Menu order: ALL (0), OpenClaw (1), Codex CLI (2), QUIT (3)
+        # Down arrow -> OpenClaw, Down arrow -> Codex CLI, Up arrow -> OpenClaw, Enter
+        rc, out = self._run_in_pty(
+            [b"\x1b[B", b"\x1b[B", b"\x1b[A", b"\r"],
+            extra_env={"PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"},
+        )
+        self.assertEqual(rc, 0, msg=out)
+        self.assertTrue((self.sandbox_home / ".sift" / "adapters" / "openclaw" / "adapter.py").is_file())
+        self.assertFalse((self.sandbox_home / ".sift" / "adapters" / "codex").exists())
+
+    def test_interactive_menu_quit_with_q(self) -> None:
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "openclaw")
+
+        rc, out = self._run_in_pty(
+            [b"q"],
+            extra_env={"PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"},
+        )
+        self.assertEqual(rc, 0, msg=out)
+        self.assertIn("aborted.", out)
+        self.assertFalse((self.sandbox_home / ".sift" / "adapters" / "openclaw").exists())
+
+    def test_interactive_menu_sigint_restores_cursor_and_exits_130(self) -> None:
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "openclaw")
+
+        rc, out = self._run_in_pty(
+            [b"\x03"],
+            extra_env={"PATH": f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"},
+        )
+        self.assertEqual(rc, 130, msg=out)
+        self.assertIn("\x1b[?25h", out)
+        self.assertIn("aborted.", out)
+
+    def test_piped_stdin_no_ctty_falls_back_to_non_interactive(self) -> None:
+        # Simulate no controlling terminal (start_new_session=True) with stdin=DEVNULL
+        bindir = self.sandbox_home / "bin"
+        bindir.mkdir()
+        _create_fake_cmd(bindir, "openclaw")
+
+        env = os.environ.copy()
+        env["HOME"] = str(self.sandbox_home)
+        env["REPO_RAW"] = "https://raw.githubusercontent.com/nonexistent/repo/master"
+        env["PATH"] = f"{bindir}:{os.path.dirname(os.sys.executable)}:{ISOLATED_BASE_PATH}"
+
+        res = subprocess.run(
+            ["bash", str(INSTALL_SH)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=20,
+            cwd=str(SIFT_PROJECT),
+            start_new_session=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("non-interactive", res.stdout)
+        self.assertTrue((self.sandbox_home / ".sift" / "adapters" / "openclaw" / "adapter.py").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

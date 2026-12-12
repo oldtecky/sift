@@ -9,7 +9,7 @@ LOG="$INSTALL_DIR/install.log"
 VERSION="${SIFT_VERSION:-0.0.1}"
 
 # Resolve directory where this script lives (fallback to $0 when piped via curl | bash)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 # Runtime flags
 NON_INTERACTIVE=0
@@ -117,26 +117,38 @@ parse_args() {
 
 # ── host list parsing ─────────────────────────────────────────────
 
+trim_ws() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  echo "$s"
+}
+
+parse_csv_to_buffer() {
+  local raw="$1"
+  _CSV_PARSED=()
+  local item
+  if [[ -n "$raw" ]]; then
+    local -a parts=()
+    IFS=',' read -ra parts <<< "$raw"
+    for item in "${parts[@]}"; do
+      item="$(trim_ws "$item")"
+      [[ -n "$item" ]] && _CSV_PARSED+=("$item")
+    done
+  fi
+}
+
 init_host_filters() {
   SIFT_SKIP_HOSTS="${SIFT_SKIP_HOSTS:-}"
-  if [[ -n "$SIFT_SKIP_HOSTS" ]]; then
-    IFS=',' read -ra SKIP_ARRAY <<< "$SIFT_SKIP_HOSTS"
-  else
-    SKIP_ARRAY=()
-  fi
+  parse_csv_to_buffer "$SIFT_SKIP_HOSTS"
+  SKIP_ARRAY=("${_CSV_PARSED[@]+"${_CSV_PARSED[@]}"}")
 
   SIFT_INCLUDE_HOSTS="${SIFT_INCLUDE_HOSTS:-}"
-  if [[ -n "$SIFT_INCLUDE_HOSTS" ]]; then
-    IFS=',' read -ra INCLUDE_ARRAY <<< "$SIFT_INCLUDE_HOSTS"
-  else
-    INCLUDE_ARRAY=()
-  fi
+  parse_csv_to_buffer "$SIFT_INCLUDE_HOSTS"
+  INCLUDE_ARRAY=("${_CSV_PARSED[@]+"${_CSV_PARSED[@]}"}")
 
-  if [[ -n "$SIFT_ONLY_HOSTS" ]]; then
-    IFS=',' read -ra ONLY_ARRAY <<< "$SIFT_ONLY_HOSTS"
-  else
-    ONLY_ARRAY=()
-  fi
+  parse_csv_to_buffer "$SIFT_ONLY_HOSTS"
+  ONLY_ARRAY=("${_CSV_PARSED[@]+"${_CSV_PARSED[@]}"}")
 }
 
 array_contains() {
@@ -207,12 +219,21 @@ ensure_python_deps() {
   fi
 
   # Try installing httpx (multiple methods, never block)
-  if have_cmd pip3; then
-    progress_start "installing httpx via pip3"
-    if run_with_timeout 15 pip3 install --quiet --user httpx 2>>"$LOG" || run_with_timeout 15 pip3 install --quiet --break-system-packages httpx 2>>"$LOG"; then
+  local pip_cmd=()
+  if python3 -m pip --version >/dev/null 2>&1; then
+    pip_cmd=(python3 -m pip)
+  elif have_cmd pip3; then
+    pip_cmd=(pip3)
+  fi
+
+  if [[ ${#pip_cmd[@]} -gt 0 ]]; then
+    progress_start "installing httpx via pip"
+    if run_with_timeout 15 "${pip_cmd[@]}" install --quiet --user httpx 2>>"$LOG" || \
+       run_with_timeout 15 "${pip_cmd[@]}" install --quiet httpx 2>>"$LOG" || \
+       run_with_timeout 15 "${pip_cmd[@]}" install --quiet --break-system-packages httpx 2>>"$LOG"; then
       progress_done "httpx installed"
     else
-      progress_fail "pip3 install httpx — see $LOG"
+      progress_fail "pip install httpx — see $LOG"
       warn "httpx install failed. sift_core will fail open without it."
     fi
     return 0
@@ -251,6 +272,9 @@ provide_file() {
 
   # Try local copy first (when running from project directory)
   if [[ -f "$SCRIPT_DIR/$src_name" ]]; then
+    if [[ "$SCRIPT_DIR/$src_name" -ef "$dest" ]]; then
+      return 0
+    fi
     cp "$SCRIPT_DIR/$src_name" "$dest" 2>>"$LOG" && return 0
   fi
 
@@ -379,8 +403,8 @@ install_hermes() {
 
   if have_cmd hermes; then
     progress_start "enabling sift plugin in Hermes"
-    run_with_timeout 10 hermes plugins disable sift 2>/dev/null || true
-    if run_with_timeout 10 hermes plugins enable sift; then
+    run_with_timeout 10 hermes plugins disable sift >>"$LOG" 2>&1 || true
+    if run_with_timeout 10 hermes plugins enable sift >>"$LOG" 2>&1; then
       progress_done "sift plugin enabled in Hermes"
     else
       warn "hermes plugins enable sift failed — check $LOG"
@@ -409,7 +433,8 @@ import sys
 ext_json, ext_uuid, publisher_uuid, ext_install_dir, ext_dir_name, version, now_ts = sys.argv[1:8]
 
 with open(ext_json, "r", encoding="utf-8") as f:
-    data = json.load(f)
+    raw = f.read().strip()
+    data = json.loads(raw) if raw else []
 
 if not isinstance(data, list):
     data = []
@@ -596,9 +621,13 @@ PKGEOF
         rmdir "$ext_install_dir/extension" 2>/dev/null || true
       fi
 
-      local ext_uuid publisher_uuid
-      ext_uuid=$(python3 -c "import uuid; print(str(uuid.uuid4()))" 2>/dev/null || echo "11111111-1111-1111-1111-111111111111")
-      publisher_uuid=$(python3 -c "import uuid; print(str(uuid.uuid4()))" 2>/dev/null || echo "22222222-2222-2222-2222-222222222222")
+      local ext_uuid="11111111-1111-1111-1111-111111111111"
+      local publisher_uuid="22222222-2222-2222-2222-222222222222"
+      local uuids
+      if uuids=$(python3 -c "import uuid; print(uuid.uuid4(), uuid.uuid4())" 2>/dev/null); then
+        ext_uuid="${uuids%% *}"
+        publisher_uuid="${uuids##* }"
+      fi
 
       local ext_json="$antigravity_ext_dir/extensions.json"
       local now_ts
@@ -695,7 +724,7 @@ show_menu() {
 
   # Non-interactive mode (--yes, or no interactive TTY available):
   # print logo once and default to ALL without clearing screen.
-  if [[ "$NON_INTERACTIVE" -eq 1 ]] || { [[ ! -t 0 ]] && { [[ ! -t 1 ]] || [[ ! -r /dev/tty ]]; }; }; then
+  if [[ "$NON_INTERACTIVE" -eq 1 ]] || { [[ ! -t 0 ]] && { [[ ! -t 1 ]] || ! (exec 3</dev/tty) 2>/dev/null; }; }; then
     print_logo
     MENU_CHOICE="ALL"
     log "non-interactive — defaulting to ALL"
@@ -709,15 +738,27 @@ show_menu() {
     exec 3</dev/tty
   fi
 
+  local saved_stty=""
+  saved_stty="$(stty -g <&3 2>/dev/null || true)"
+  stty -echo -icanon min 1 time 0 <&3 2>/dev/null || true
+
+  cleanup_menu_tty() {
+    echo -ne "\033[?25h"
+    if [[ -n "$saved_stty" ]]; then
+      stty "$saved_stty" <&3 2>/dev/null || true
+    fi
+    exec 3<&- 2>/dev/null || true
+  }
+
   local total=${#items[@]}
   local selected=0
 
-  # Hide cursor and ensure it is restored on interrupt/exit
+  # Hide cursor and ensure it is restored + exit cleanly on interrupt/termination
   echo -ne "\033[?25l"
-  trap 'echo -ne "\033[?25h"; exec 3<&- 2>/dev/null || true' INT TERM
+  trap 'cleanup_menu_tty; echo ""; log "aborted."; exit 130' INT TERM
 
   draw() {
-    clear
+    clear 2>/dev/null || printf '\033[2J\033[H'
     print_logo
     echo ""
     echo "   Where do you want to install?"
@@ -732,18 +773,23 @@ show_menu() {
       i=$((i+1))
     done
     echo ""
-    echo "   ↑↓ to move, Enter to select"
+    echo "   ↑↓ (or j/k) to move, Enter to select, q to quit"
+  }
+
+  move_selection() {
+    local delta="$1"
+    selected=$(( (selected + delta + total) % total ))
+    draw
   }
 
   draw
 
   local idle=0
   while true; do
-    IFS= read -rsn1 -u 3 -t 30 key || {
+    IFS= read -rn1 -u 3 -t 30 key || {
       idle=$((idle + 1))
       if [[ $idle -ge 3 ]]; then
-        echo -ne "\033[?25h"
-        exec 3<&- 2>/dev/null || true
+        cleanup_menu_tty
         trap - INT TERM
         err "no input for 90 seconds — defaulting to ALL"
         MENU_CHOICE="ALL"
@@ -754,22 +800,39 @@ show_menu() {
     idle=0
 
     if [[ "$key" == $'\x1b' ]]; then
-      IFS= read -rsn1 -u 3 -t 1 key2 || key2=""
-      IFS= read -rsn1 -u 3 -t 1 key3 || key3=""
-      case "${key2}${key3}" in
-        '[A') selected=$(( (selected - 1 + total) % total )) ; draw ;;
-        '[B') selected=$(( (selected + 1) % total )) ; draw ;;
-      esac
+      if IFS= read -rn1 -u 3 -t 1 key2 && [[ "$key2" == "[" || "$key2" == "O" ]]; then
+        IFS= read -rn1 -u 3 -t 1 key3 || key3=""
+        case "${key2}${key3}" in
+          '[A'|'OA') move_selection -1 ;;
+          '[B'|'OB') move_selection 1 ;;
+        esac
+      fi
+    elif [[ "$key" == "k" || "$key" == "K" ]]; then
+      move_selection -1
+    elif [[ "$key" == "j" || "$key" == "J" ]]; then
+      move_selection 1
+    elif [[ "$key" == "q" || "$key" == "Q" ]]; then
+      selected=$((total - 1))
+      break
     elif [[ "$key" == '' || "$key" == $'\r' || "$key" == $'\n' ]]; then
       break
     fi
   done
 
-  # Show cursor and close menu fd
-  echo -ne "\033[?25h"
-  exec 3<&- 2>/dev/null || true
+  cleanup_menu_tty
   trap - INT TERM
   MENU_CHOICE="${items[$selected]}"
+}
+
+install_host() {
+  case "$1" in
+    hermes)   install_hermes ;;
+    vscode)   install_vscode ;;
+    openclaw) install_openclaw ;;
+    codex)    install_codex ;;
+    claude)   install_claude ;;
+    *)        return 1 ;;
+  esac
 }
 
 run_choice() {
@@ -784,27 +847,19 @@ run_choice() {
 
     ALL)
       for h in "${DETECTED[@]}"; do
-        case "$h" in
-          hermes)   install_hermes || failed=1 ;;
-          vscode)   install_vscode || failed=1 ;;
-          openclaw) install_openclaw || failed=1 ;;
-          codex)    install_codex || failed=1 ;;
-          claude)   install_claude || failed=1 ;;
-        esac
+        install_host "$h" || failed=1
       done
       ;;
 
     *)
       local hk
       hk="$(host_key_for_label "$choice")"
-      case "$hk" in
-        hermes)   install_hermes || failed=1 ;;
-        vscode)   install_vscode || failed=1 ;;
-        openclaw) install_openclaw || failed=1 ;;
-        codex)    install_codex || failed=1 ;;
-        claude)   install_claude || failed=1 ;;
-        "")       log "unknown choice: $choice" ; failed=1 ;;
-      esac
+      if [[ -z "$hk" ]]; then
+        log "unknown choice: $choice"
+        failed=1
+      else
+        install_host "$hk" || failed=1
+      fi
       ;;
   esac
 
